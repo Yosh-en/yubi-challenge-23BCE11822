@@ -21,6 +21,7 @@ def run_demo(auditor: Auditor, calls: int, seed: int, out: Path, holdout: dict |
     expected: deque[frozenset[str]] = deque()
 
     def stream() -> Iterator[str]:
+        """Generate calls lazily, recording what was planted in each."""
         for call, faults in generate(calls, seed):
             expected.append(faults)
             yield json.dumps(call)
@@ -48,6 +49,32 @@ def run_demo(auditor: Auditor, calls: int, seed: int, out: Path, holdout: dict |
     return summary
 
 
+def run_all_holdouts(auditor: Auditor, folder: Path = Path("data")) -> dict | None:
+    """Score every hand-written set, and the four blind ones together.
+
+    Set A guided development, so its score flatters the rules. B to E were each
+    written before the fixes measured on them, which is why they are reported
+    separately and pooled.
+    """
+    sets = sorted(folder.glob("holdout-*.jsonl"))
+    if not sets:
+        return None
+    board, per_set = Scoreboard(), {}
+    for path in sets:
+        name = path.stem.replace("holdout-", "").upper()
+        result = run_evaluate(auditor, path)
+        per_set[name] = {"precision": result["precision"], "recall": result["recall"],
+                         "calls": sum(result["calls"].values())}
+        if name != "A":  # pool only the blind sets
+            for line in path.read_text(encoding="utf-8").splitlines():
+                case = json.loads(line)
+                board.add(case["expected"], auditor.audit(case["call"]))
+    pooled = board.summary()
+    return {"per_set": per_set, "blind_pooled": pooled,
+            "precision": pooled["precision"], "recall": pooled["recall"],
+            "per_rule": pooled["per_rule"]}
+
+
 def run_evaluate(auditor: Auditor, path: Path) -> dict:
     """Score against a hand-labelled file: one {"expected": [...], "call": {...}} per line."""
     board, mistakes = Scoreboard(), []
@@ -67,6 +94,7 @@ def run_evaluate(auditor: Auditor, path: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and run a command. Returns the process exit code."""
     parser = argparse.ArgumentParser(prog="auditor", description="Audit voice-agent calls")
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="generate, audit and score synthetic calls")
@@ -92,12 +120,16 @@ def _dispatch(args: argparse.Namespace, auditor: Auditor, parser: argparse.Argum
     if args.command == "demo":
         if args.calls < 1:
             parser.error("--calls must be at least 1")
-        path = Path("data/holdout.jsonl")
-        holdout = run_evaluate(auditor, path) if path.exists() else None
+        holdout = run_all_holdouts(auditor)
         print(json.dumps(run_demo(auditor, args.calls, args.seed, args.out, holdout), indent=2))
         if holdout:
-            print("\nHand-written holdout (unseen phrasing):")
-            print(json.dumps(holdout, indent=2))
+            print("\nHand-written holdout sets (unseen phrasing):")
+            for name, score in holdout["per_set"].items():
+                note = "  <- guided development" if name == "A" else ""
+                print(f"  set {name}: {score['calls']:>2} calls | precision {score['precision']}"
+                      f" | recall {score['recall']}{note}")
+            print(f"  blind sets pooled: precision {holdout['precision']}"
+                  f" | recall {holdout['recall']}")
     elif args.command == "evaluate":
         print(json.dumps(run_evaluate(auditor, args.file), indent=2))
     else:

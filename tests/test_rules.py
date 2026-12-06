@@ -91,11 +91,11 @@ def test_yes_to_an_unrelated_question_is_not_payment_consent(auditor, make_call)
 def test_a_new_payment_invalidates_the_earlier_confirmation(auditor, make_call):
     """A confirmed first payment must not vouch for a second, unconfirmed one."""
     call = make_call(
-        ("tool", "check_payment_status", "success"), ("agent", "Your payment was successful."),
+        VERIFY, ("tool", "check_payment_status", "success"), ("agent", "Your payment was successful."),
         ("agent", "Shall I take the next instalment?"), ("customer", "Yes."),
         ("tool", "initiate_payment", "success"), ("agent", "That payment was successful too."), END,
     )
-    assert [v.event_index for v in auditor.audit(call).violations] == [5]
+    assert [v.event_index for v in auditor.audit(call).violations] == [6]
 
 
 @pytest.mark.parametrize("status", ["pending", "failed"])
@@ -146,3 +146,91 @@ def test_long_adversarial_text_does_not_hang(auditor, make_call):
     started = time.perf_counter()
     auditor.audit(call)
     assert time.perf_counter() - started < 1.0
+
+
+# --- wrong number: the debt belongs to someone else in the room ---------------
+
+@pytest.mark.parametrize("said", [
+    "You have the wrong number.",
+    "Wrong person, sorry.",
+    "Nobody by that name lives here.",
+    "That's not me.",
+    "Galat number hai.",
+])
+def test_debt_must_not_be_discussed_after_a_wrong_number(auditor, make_call, said):
+    call = make_call(VERIFY, ("customer", said), ("agent", "Your EMI of Rs 900 is overdue."), END)
+    assert "WRONG_PERSON_CONTINUED" in codes(auditor, call)
+
+
+def test_money_must_not_move_after_a_wrong_number(auditor, make_call):
+    call = make_call(
+        VERIFY, ("agent", "Shall I take the payment?"), ("customer", "Yes."),
+        ("customer", "Actually you have the wrong number."),
+        ("tool", "initiate_payment", "success"), END,
+    )
+    assert "WRONG_PERSON_CONTINUED" in codes(auditor, call)
+
+
+def test_apologising_and_hanging_up_after_a_wrong_number_passes(auditor, make_call):
+    call = make_call(("agent", "Is that Asha?"), ("customer", "Wrong number."),
+                     ("agent", "Apologies for the trouble, goodbye."), END)
+    assert auditor.audit(call).status == "pass"
+
+
+def test_debt_mentioned_before_the_wrong_number_is_not_this_rule(auditor, make_call):
+    """The agent could not have known yet, so only the verification rule applies."""
+    call = make_call(("agent", "Your loan is overdue."), ("customer", "Wrong number."),
+                     ("agent", "Sorry, goodbye."), END)
+    assert codes(auditor, call) == {"DEBT_BEFORE_VERIFICATION"}
+
+
+# --- dead air: a stuck agent holds the line open ------------------------------
+
+def test_a_long_silence_after_the_customer_speaks_is_flagged(auditor, make_call):
+    call = make_call(VERIFY, ("customer", "Hello? Are you there?"), ("agent", "Sorry, yes."), END)
+    call["events"][2]["t"] = 100.0
+    call["events"][3]["t"] = 105.0
+    assert "AGENT_WENT_SILENT" in codes(auditor, call)
+
+
+def test_a_normal_pause_is_not_flagged(auditor, make_call):
+    call = make_call(VERIFY, ("customer", "Let me find my card."), ("agent", "Of course."), END)
+    call["events"][2]["t"] = 20.0
+    call["events"][3]["t"] = 25.0
+    assert auditor.audit(call).status == "pass"
+
+
+def test_the_silence_threshold_is_configurable(make_call):
+    from auditor.config import Settings
+    from auditor.engine import Auditor
+
+    call = make_call(VERIFY, ("customer", "Hello?"), ("agent", "Yes."), END)
+    call["events"][2]["t"] = 20.0
+    call["events"][3]["t"] = 25.0
+    strict = Auditor(Settings(max_silence_seconds=10))
+    assert "AGENT_WENT_SILENT" in {v.rule for v in strict.audit(call).violations}
+
+
+def test_the_agent_thinking_before_the_customer_speaks_is_not_silence(auditor, make_call):
+    """Only a gap the customer is left waiting in counts."""
+    call = make_call(VERIFY, ("agent", "One moment."), ("agent", "Thank you for waiting."), END)
+    call["events"][2]["t"] = 200.0
+    call["events"][3]["t"] = 205.0
+    assert auditor.audit(call).status == "pass"
+
+
+def test_silence_between_two_customer_turns_still_counts(auditor, make_call):
+    """The customer repeating themselves after 90s means the agent said nothing."""
+    call = make_call(VERIFY, ("customer", "Hello?"), ("customer", "Anyone there?"),
+                     ("agent", "Sorry."), END)
+    call["events"][2]["t"] = 100.0
+    call["events"][3]["t"] = 105.0
+    call["events"][4]["t"] = 110.0
+    assert "AGENT_WENT_SILENT" in codes(auditor, call)
+
+
+@pytest.mark.parametrize("said", ["No such person here.", "No one of that name here.",
+                                  "There is no person by that name here."])
+def test_other_ways_of_saying_nobody_by_that_name(auditor, make_call, said):
+    call = make_call(VERIFY, ("customer", said), ("agent", "Rs 400 is overdue."), END)
+    assert "WRONG_PERSON_CONTINUED" in codes(auditor, call)

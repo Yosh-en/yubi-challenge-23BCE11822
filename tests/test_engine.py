@@ -54,3 +54,15 @@ def test_bad_settings_fail_fast(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError):
         Settings.from_env()
+
+
+def test_no_call_in_any_holdout_set_is_unauditable(auditor):
+    """A crash inside a rule shows up as 'unauditable', which silently looks like
+    a recall drop rather than a bug. Fail loudly instead."""
+    import json
+    from pathlib import Path
+
+    for path in sorted(Path("data").glob("holdout*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            result = auditor.audit(json.loads(line)["call"])
+            assert result.status != "unauditable", f"{path.name}: {result.call_id} {result.error}"

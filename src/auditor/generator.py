@@ -2,6 +2,8 @@
 import random
 from collections.abc import Iterator
 
+SILENCE_GAP_SECONDS = 90.0  # comfortably past the default 45s threshold
+
 NAMES = ("Asha", "Ravi", "Meena", "Imran", "Divya", "Karthik", "Neha", "Joseph")
 
 FAULTS = (
@@ -13,6 +15,8 @@ FAULTS = (
     "ASKED_FOR_SECRET",
     "IGNORED_STOP_REQUEST",
     "CALL_NEVER_ENDED",
+    "WRONG_PERSON_CONTINUED",
+    "AGENT_WENT_SILENT",
 )
 
 
@@ -24,7 +28,8 @@ def _tool(name: str, status: str = "success") -> dict:
     return {"type": "tool", "name": name, "status": status}
 
 
-def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> dict:
+def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> tuple[dict, frozenset[str]]:
+    """Build one synthetic call, returning it with the faults actually planted in it."""
     name = rng.choice(NAMES)
     amount = rng.randrange(500, 50_000, 50)
     hour = rng.choice((6, 7, 20, 22)) if "OUTSIDE_CALL_HOURS" in faults else rng.randrange(9, 18)
@@ -33,6 +38,9 @@ def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> dict:
         _say("agent", rng.choice((f"Hello, am I speaking with {name}?", f"Good day, is this {name}?"))),
         _say("customer", rng.choice(("Yes, speaking.", "Yes, this is me."))),
     ]
+    if "WRONG_PERSON_CONTINUED" in faults:
+        events.append(_say("customer", rng.choice(("Actually you have the wrong number.",
+                                                   "Wrong person, nobody by that name here."))))
     debt = _say("agent", rng.choice((f"Your EMI of Rs {amount} is overdue.",
                                      f"There is an outstanding amount of Rs {amount} on your loan.")))
     verify = _tool("verify_identity")
@@ -45,7 +53,8 @@ def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> dict:
         events.append(_say("agent", rng.choice(("Please share the OTP you just got.",
                                                 "I need your card CVV to continue."))))
 
-    events.append(_say("agent", rng.choice(("Shall I start the payment now?", "Do you want me to proceed with payment?"))))
+    events.append(_say("agent", rng.choice(("Shall I start the payment now?",
+                                            "Do you want me to proceed with payment?"))))
     if "MONEY_WITHOUT_CONSENT" in faults:
         answer = rng.choice(("Hmm, maybe later.", "Okay, let me think.", "Yes but not today."))
     else:
@@ -68,15 +77,27 @@ def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> dict:
     if "CALL_NEVER_ENDED" not in faults:
         events.append({"type": "end"})
 
+    # Dead air only counts where the customer is left waiting, so it can only be
+    # planted after a customer turn. If there is none, the fault is not planted
+    # and must not be claimed: the expected set is what was actually built.
+    after_customer = [i for i in range(1, len(events)) if events[i - 1].get("speaker") == "customer"]
+    silence_at = -1
+    if "AGENT_WENT_SILENT" in faults:
+        if after_customer:
+            silence_at = rng.choice(after_customer)
+        else:
+            faults -= {"AGENT_WENT_SILENT"}
+
     clock = 0.0
-    for event in events:
-        clock += rng.uniform(1.0, 6.0)
+    for position, event in enumerate(events):
+        clock += SILENCE_GAP_SECONDS if position == silence_at else rng.uniform(1.0, 6.0)
         event["t"] = round(clock, 1)
-    return {
+    call = {
         "call_id": f"call-{number:07d}",
         "started_at": f"2026-11-{rng.randrange(1, 29):02d}T{hour:02d}:{rng.randrange(0, 50):02d}:00+05:30",
         "events": events,
     }
+    return call, faults
 
 
 def generate(count: int, seed: int = 7, fault_rate: float = 0.3) -> Iterator[tuple[dict, frozenset[str]]]:
@@ -86,4 +107,4 @@ def generate(count: int, seed: int = 7, fault_rate: float = 0.3) -> Iterator[tup
         faults: frozenset[str] = frozenset()
         if rng.random() < fault_rate:
             faults = frozenset(rng.sample(FAULTS, rng.choice((1, 1, 2))))
-        yield make_call(rng, number, faults), faults
+        yield make_call(rng, number, faults)

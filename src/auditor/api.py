@@ -44,6 +44,7 @@ class BodyLimit:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the API. Refuses to start without a strong key, so it cannot run open."""
     settings = settings or Settings.from_env()
     if len(settings.api_key) < MIN_KEY_LENGTH:
         raise RuntimeError(f"AUDIT_API_KEY must be set and at least {MIN_KEY_LENGTH} characters")
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         calls: list[dict[str, Any]] = Field(min_length=1, max_length=settings.max_batch)
 
     def require_key(x_api_key: str = Header(default="")) -> None:
+        """Compare the key in constant time, so a wrong key reveals nothing."""
         if not hmac.compare_digest(x_api_key.encode(), settings.api_key.encode()):
             raise HTTPException(401, "invalid or missing API key")
 
@@ -67,10 +69,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict:
+        """Liveness probe. Unauthenticated on purpose, and says nothing else."""
         return {"status": "ok"}
 
     @app.post("/v1/audit", dependencies=[Depends(require_key)])
     def audit(batch: Batch) -> list[AuditResult]:
+        """Audit a batch. One bad call is reported, never fatal to the others."""
         return [auditor.audit(call) for call in batch.calls]
 
     return app

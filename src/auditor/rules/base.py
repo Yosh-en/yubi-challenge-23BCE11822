@@ -20,6 +20,7 @@ class Rule(ABC):
     def check(self, call: Call, settings: Settings) -> Iterator[Violation]: ...
 
     def violation(self, index: int, reason: str, event: Event) -> Violation:
+        """Build a violation, redacting the line it quotes as evidence."""
         detail = event.text if event.type == "say" else event.name
         return Violation(
             rule=self.code,
@@ -31,6 +32,7 @@ class Rule(ABC):
 
 
 def agent_lines(call: Call) -> Iterator[tuple[int, Event]]:
+    """Yield only the turns the agent spoke, with their index in the call."""
     for index, event in enumerate(call.events):
         if event.type == "say" and event.speaker == "agent":
             yield index, event

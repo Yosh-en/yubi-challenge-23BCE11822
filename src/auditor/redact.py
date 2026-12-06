@@ -10,6 +10,7 @@ _PATTERNS = (
 
 
 def redact(text: str) -> str:
+    """Mask anything in a line that identifies a person or unlocks an account."""
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     return text

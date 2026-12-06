@@ -13,6 +13,7 @@ class Scoreboard:
         self.statuses: Counter[str] = Counter()
 
     def add(self, expected: Iterable[str], result: AuditResult) -> None:
+        """Record one call: what was planted against what the rules found."""
         want, got = set(expected), {v.rule for v in result.violations}
         self.tp.update(want & got)
         self.fp.update(got - want)
@@ -24,6 +25,7 @@ class Scoreboard:
         return round(hit / (hit + miss), 3) if hit + miss else None
 
     def summary(self) -> dict:
+        """Precision and recall overall and per rule, with None where nothing applies."""
         rules = sorted(set(self.tp) | set(self.fp) | set(self.fn))
         tp, fp, fn = (sum(c.values()) for c in (self.tp, self.fp, self.fn))
         return {

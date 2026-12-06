@@ -21,6 +21,7 @@ class Event(Strict):
 
     @model_validator(mode="after")
     def check_required_fields(self) -> "Event":
+        """A "say" needs a speaker and text; a "tool" needs a name and a status."""
         if self.type == "say" and (self.speaker is None or self.text is None):
             raise ValueError("a 'say' event needs speaker and text")
         if self.type == "tool" and (self.name is None or self.status is None):
@@ -35,6 +36,7 @@ class Call(Strict):
 
     @model_validator(mode="after")
     def check_order(self) -> "Call":
+        """Events must already be in time order, or the state machines read the call wrongly."""
         times = [e.t for e in self.events]
         if times != sorted(times):
             raise ValueError("events must be in time order")
