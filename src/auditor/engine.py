@@ -11,6 +11,7 @@ from .config import Settings
 from .models import AuditResult, Call
 from .redact import redact
 from .rules import Rule, default_rules
+from .signals import detect
 
 
 class Auditor:
@@ -33,7 +34,14 @@ class Auditor:
             return AuditResult(call_id=call_id, status="unauditable", error=f"invalid fields: {where}")
         except Exception as exc:  # one broken call must not stop a 100,000 call run
             return AuditResult(call_id=call_id, status="unauditable", error=type(exc).__name__)
-        return AuditResult(call_id=call.call_id, status="fail" if found else "pass", violations=found)
+        return AuditResult(
+            call_id=call.call_id,
+            status="fail" if found else "pass",
+            violations=found,
+            customer_ref=call.customer_ref,
+            started_at=call.started_at,
+            signals=detect(call),
+        )
 
     def audit_many(self, records: Iterable[Any], workers: int = 1, chunk: int = 500) -> Iterator[AuditResult]:
         """Stream results in input order while holding only a bounded window in memory."""

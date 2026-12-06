@@ -31,6 +31,10 @@ class Event(Strict):
 
 class Call(Strict):
     call_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    # An opaque reference to the person called, used only to group calls together.
+    # Callers should pass a hash, never a raw phone number; the report shows a
+    # short digest of it either way, so nothing identifying is ever displayed.
+    customer_ref: str | None = Field(default=None, max_length=128)
     started_at: AwareDatetime
     events: list[Event] = Field(min_length=1, max_length=500)
 
@@ -57,8 +61,29 @@ class Violation(Strict):
     evidence: str = ""
 
 
+class Signal(str, Enum):
+    """Something true of a call that is not a violation on its own, but changes
+    what later calls to the same person are allowed to do."""
+
+    STOP_REQUESTED = "stop_requested"
+    WRONG_NUMBER = "wrong_number"
+
+
 class AuditResult(Strict):
     call_id: str
     status: Literal["pass", "fail", "unauditable"]
     violations: tuple[Violation, ...] = ()
     error: str = ""
+    customer_ref: str | None = None
+    started_at: AwareDatetime | None = None
+    signals: tuple[Signal, ...] = ()
+
+
+class CampaignViolation(Strict):
+    """A breach that only exists across calls, so no single call can show it."""
+
+    rule: str
+    severity: Severity
+    customer: str
+    reason: str
+    calls: int

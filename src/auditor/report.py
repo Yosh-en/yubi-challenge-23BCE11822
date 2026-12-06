@@ -9,7 +9,7 @@ piece of dynamic text is escaped.
 from collections.abc import Iterable
 from html import escape
 
-from .models import AuditResult, Severity
+from .models import AuditResult, CampaignViolation, Severity
 
 # rule code -> (plain-language name, severity, one-line meaning)
 RULES: dict[str, tuple[str, Severity, str]] = {
@@ -60,6 +60,13 @@ ORDER = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM)
 # How each hand-written set was used. Only a set never used to guide a fix gives
 # an unflattered reading, so the report says which is which rather than pooling
 # them all and quoting one number.
+# Breaches that no single call can show, so they come from the campaign pass.
+ACROSS_CALLS = {
+    "CONTACT_AFTER_STOP": "Called again after being asked to stop",
+    "REDIALLED_WRONG_NUMBER": "Called the same wrong number again",
+    "TOO_MANY_ATTEMPTS": "Too many calls to one person in a day",
+}
+
 _PROVENANCE = {
     "A": "guided development",
     "B": "scored blind, then used for fixes",
@@ -273,6 +280,55 @@ def _holdout(holdout: dict | None) -> str:
     )
 
 
+def _across_calls(summary: dict, violations: list[CampaignViolation]) -> str:
+    """The section for breaches that only appear when calls are grouped by person."""
+    across = summary.get("across_calls")
+    if not across:
+        return ""
+    # Counts first, so no breach type is hidden behind the sample below it.
+    counts: dict[str, tuple[Severity, int, int]] = {}
+    for violation in violations:
+        severity, people, calls = counts.get(violation.rule, (violation.severity, 0, 0))
+        counts[violation.rule] = (severity, people + 1, calls + violation.calls)
+    by_rule = "".join(
+        f"<tr><td>{escape(ACROSS_CALLS.get(rule, rule))}</td><td>{_sev(severity)}</td>"
+        f'<td class="num">{people:,}</td><td class="num">{calls:,}</td></tr>'
+        for rule, (severity, people, calls) in sorted(
+            counts.items(), key=lambda item: (ORDER.index(item[1][0]), -item[1][1])
+        )
+    )
+    rows = "".join(
+        f"<tr><td>{escape(ACROSS_CALLS.get(v.rule, v.rule))}</td>"
+        f"<td>{_sev(v.severity)}</td>"
+        f'<td class="id">{escape(v.customer)}</td>'
+        f"<td class='mute small'>{escape(v.reason)}</td></tr>"
+        for v in violations[:25]
+    )
+    figures = (
+        _figure("{:,}".format(across["total"]), "cross-call breaches",
+                "fail" if across["total"] else "pass")
+        + _figure("{:,}".format(across["people_affected"]), "people affected")
+        + _figure("{:,}".format(across["people_called"]), "people called")
+    )
+    if not rows:
+        table = "<p class='lede'>No cross-call breaches in this run.</p>"
+    else:
+        table = (
+            _rows([("Breach", ""), ("Severity", ""), ("People", "num"), ("Calls", "num")], by_rule)
+            + f"<p class='lede' style='margin-top:18px'>First {min(25, len(violations))} "
+              f"of {len(violations):,}, worst first:</p>"
+            + _rows([("Breach", ""), ("Severity", ""), ("Person", ""), ("Detail", "")], rows)
+        )
+    return (
+        "<section><h2>Across calls</h2>"
+        "<p class='lede'>Some breaches are invisible one call at a time. Ringing somebody "
+        "fifteen times in a day is fifteen individually faultless calls. These rules group "
+        "the audited calls by person and read the pattern. People are shown as a one-way "
+        "digest, never as a number.</p>"
+        f'<div class="figures">{figures}</div>{table}</section>'
+    )
+
+
 def _findings(results: list[AuditResult]) -> str:
     blocks = ""
     for result in results:
@@ -299,7 +355,9 @@ def _findings(results: list[AuditResult]) -> str:
     return blocks
 
 
-def render(summary: dict, failures: list[AuditResult], elapsed: float, holdout: dict | None = None) -> str:
+def render(summary: dict, failures: list[AuditResult], elapsed: float,
+           holdout: dict | None = None,
+           across_calls: list[CampaignViolation] | None = None) -> str:
     """Build the whole report as a single self-contained HTML page."""
     counts = summary["calls"]
     total = sum(counts.values())
@@ -329,6 +387,7 @@ def render(summary: dict, failures: list[AuditResult], elapsed: float, holdout: 
         "self-consistent; they are not a claim about real traffic.</p>"
         + _severity_mix(summary["per_rule"]) + _rule_table(summary["per_rule"]) + "</section>"
         + _holdout(holdout)
+        + _across_calls(summary, across_calls or [])
         + f"<section><h2>Failed calls</h2><p class='lede'>First {len(failures)} of {failed:,}. "
         "Open a call for the rule, the reason and the line it came from. Phone numbers, "
         "email, PAN and OTP-like values are masked.</p>"

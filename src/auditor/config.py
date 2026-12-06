@@ -22,6 +22,7 @@ class Settings:
     call_start_hour: int = 8
     call_end_hour: int = 19
     max_silence_seconds: int = 45
+    max_attempts_per_day: int = 3
     workers: int = 2
     max_batch: int = 500
     max_body_bytes: int = 2_000_000
@@ -35,6 +36,7 @@ class Settings:
             call_start_hour=_int("AUDIT_CALL_START_HOUR", 8, 0, 23),
             call_end_hour=_int("AUDIT_CALL_END_HOUR", 19, 1, 24),
             max_silence_seconds=_int("AUDIT_MAX_SILENCE_SECONDS", 45, 5, 600),
+            max_attempts_per_day=_int("AUDIT_MAX_ATTEMPTS_PER_DAY", 3, 1, 50),
             workers=_int("AUDIT_WORKERS", 2, 1, 64),
             max_batch=_int("AUDIT_MAX_BATCH", 500, 1, 10_000),
             max_body_bytes=_int("AUDIT_MAX_BODY_BYTES", 2_000_000, 1_000, 50_000_000),

@@ -3,6 +3,10 @@ import random
 from collections.abc import Iterator
 
 SILENCE_GAP_SECONDS = 90.0  # comfortably past the default 45s threshold
+# Most people in a real campaign are called once or twice and a minority far more.
+# Drawing from a pool of roughly half the call count gives that shape, so the
+# cross-call rules see realistic repetition rather than everyone being saturated.
+CALLS_PER_PERSON = 2
 
 NAMES = ("Asha", "Ravi", "Meena", "Imran", "Divya", "Karthik", "Neha", "Joseph")
 
@@ -28,7 +32,8 @@ def _tool(name: str, status: str = "success") -> dict:
     return {"type": "tool", "name": name, "status": status}
 
 
-def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> tuple[dict, frozenset[str]]:
+def make_call(rng: random.Random, number: int, faults: frozenset[str],
+              pool: int = 1) -> tuple[dict, frozenset[str]]:
     """Build one synthetic call, returning it with the faults actually planted in it."""
     name = rng.choice(NAMES)
     amount = rng.randrange(500, 50_000, 50)
@@ -94,6 +99,7 @@ def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> tuple[
         event["t"] = round(clock, 1)
     call = {
         "call_id": f"call-{number:07d}",
+        "customer_ref": f"customer-{rng.randrange(pool):06d}",
         "started_at": f"2026-11-{rng.randrange(1, 29):02d}T{hour:02d}:{rng.randrange(0, 50):02d}:00+05:30",
         "events": events,
     }
@@ -103,8 +109,9 @@ def make_call(rng: random.Random, number: int, faults: frozenset[str]) -> tuple[
 def generate(count: int, seed: int = 7, fault_rate: float = 0.3) -> Iterator[tuple[dict, frozenset[str]]]:
     """Yield (call, planted_faults). About fault_rate of calls get one or two faults."""
     rng = random.Random(seed)
+    pool = max(1, count // CALLS_PER_PERSON)
     for number in range(count):
         faults: frozenset[str] = frozenset()
         if rng.random() < fault_rate:
             faults = frozenset(rng.sample(FAULTS, rng.choice((1, 1, 2))))
-        yield make_call(rng, number, faults)
+        yield make_call(rng, number, faults, pool)

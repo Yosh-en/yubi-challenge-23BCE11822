@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 
+from .campaign import CampaignAuditor
 from .config import Settings
 from .engine import Auditor
 from .generator import generate
@@ -27,25 +28,36 @@ def run_demo(auditor: Auditor, calls: int, seed: int, out: Path, holdout: dict |
             yield json.dumps(call)
 
     board, failures = Scoreboard(), []
+    campaign = CampaignAuditor(auditor.settings)
     out.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     with (out / "violations.jsonl").open("w", encoding="utf-8") as sink:
         for result in auditor.audit_many(stream(), workers=auditor.settings.workers):
             board.add(expected.popleft(), result)
+            campaign.observe(result)
             if result.status != "pass":
                 sink.write(result.model_dump_json() + "\n")
                 if len(failures) < SAMPLE_LIMIT:
                     failures.append(result)
     elapsed = time.perf_counter() - started
 
+    across_calls = campaign.violations()
     summary = board.summary() | {
+        "across_calls": {
+            "people_called": len(campaign.histories),
+            "people_affected": len({v.customer for v in across_calls}),
+            "violations": [v.model_dump(mode="json") for v in across_calls[:SAMPLE_LIMIT]],
+            "total": len(across_calls),
+        },
         "seconds": round(elapsed, 2),
         "calls_per_second": round(calls / elapsed),
         "workers": auditor.settings.workers,
         "seed": seed,
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    (out / "report.html").write_text(render(summary, failures, elapsed, holdout), encoding="utf-8")
+    (out / "report.html").write_text(
+        render(summary, failures, elapsed, holdout, across_calls), encoding="utf-8"
+    )
     return summary
 
 
@@ -121,7 +133,8 @@ def _dispatch(args: argparse.Namespace, auditor: Auditor, parser: argparse.Argum
         if args.calls < 1:
             parser.error("--calls must be at least 1")
         holdout = run_all_holdouts(auditor)
-        print(json.dumps(run_demo(auditor, args.calls, args.seed, args.out, holdout), indent=2))
+        summary = run_demo(auditor, args.calls, args.seed, args.out, holdout)
+        print(json.dumps(summary, indent=2))
         if holdout:
             print("\nHand-written holdout sets (unseen phrasing):")
             for name, score in holdout["per_set"].items():
@@ -130,6 +143,10 @@ def _dispatch(args: argparse.Namespace, auditor: Auditor, parser: argparse.Argum
                       f" | recall {score['recall']}{note}")
             print(f"  blind sets pooled: precision {holdout['precision']}"
                   f" | recall {holdout['recall']}")
+        across = summary.get("across_calls", {})
+        if across:
+            print(f"\nAcross calls: {across['total']} breaches affecting "
+                  f"{across['people_affected']} of {across['people_called']} people called")
     elif args.command == "evaluate":
         print(json.dumps(run_evaluate(auditor, args.file), indent=2))
     else:

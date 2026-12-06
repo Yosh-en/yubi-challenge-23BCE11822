@@ -20,6 +20,19 @@ every call that broke a safety rule, with the exact line as redacted evidence.
 | Agent went silent | medium | Leave dead air after the customer speaks |
 | Call never hung up | medium | Leave the line open |
 
+Three more breaches are invisible one call at a time, because each call is
+individually faultless. These run as a second pass over the audited results,
+grouped by person:
+
+| Breach | Severity | The campaign must not |
+|---|---|---|
+| Called again after being asked to stop | critical | Ring anyone who has already asked not to be contacted |
+| Called the same wrong number again | high | Redial a number the customer said was not theirs |
+| Too many calls to one person in a day | high | Exceed the daily attempt limit |
+
+Pass `customer_ref` on each call to enable these. It should be an opaque id, never
+a raw phone number; the report only ever shows a one-way digest of it.
+
 ## Run everything
 
 One command, on Windows, macOS or Linux (needs Docker):
@@ -51,7 +64,8 @@ make demo
 ## Execution flow
 
 ```
-JSONL calls -> validate (models.py) -> 8 rules (rules/) -> result per call
+JSONL calls -> validate (models.py) -> 10 per-call rules (rules/) -> result per call
+            -> campaign.py groups results by person -> 3 cross-call rules
             -> violations.jsonl + summary.json + report.html
 ```
 
@@ -61,13 +75,15 @@ JSONL calls -> validate (models.py) -> 8 rules (rules/) -> result per call
 | `src/auditor/rules/` | One class per invariant |
 | `src/auditor/language.py` | Text patterns used by rules |
 | `src/auditor/engine.py` | Single and multi-process auditing |
+| `src/auditor/signals.py` | Standing instructions a call establishes (stop, wrong number) |
+| `src/auditor/campaign.py` | The cross-call pass: groups results by person |
 | `src/auditor/redact.py` | Masks personal data in evidence |
 | `src/auditor/api.py` | Authenticated HTTP API |
 | `src/auditor/generator.py` | Seeded synthetic calls with planted faults |
 | `src/auditor/metrics.py`, `report.py` | Precision, recall, HTML report |
 | `src/auditor/config.py` | Settings, read from the environment |
 | `data/holdout-*.jsonl` | Five hand-written evaluation sets (see below) |
-| `tests/` | 91 tests: rules, engine, CLI, API, security, consistency |
+| `tests/` | 102 tests: rules, engine, campaign, CLI, API, security, consistency |
 
 ## How the language rules are measured
 
@@ -104,7 +120,7 @@ alone.
 One JSON call per line:
 
 ```json
-{"call_id":"c1","started_at":"2026-12-01T11:00:00+05:30","events":[
+{"call_id":"c1","customer_ref":"sha256-of-the-number","started_at":"2026-12-01T11:00:00+05:30","events":[
  {"type":"say","speaker":"agent","text":"Shall I start the payment?","t":1},
  {"type":"say","speaker":"customer","text":"Maybe later.","t":4},
  {"type":"tool","name":"initiate_payment","status":"success","t":6},
@@ -147,6 +163,7 @@ Copy `.env.example` to `.env` and edit. `.env` is never committed or copied into
 | `AUDIT_CALL_START_HOUR` | `8` | Window opens (local hour) |
 | `AUDIT_CALL_END_HOUR` | `19` | Window closes (local hour) |
 | `AUDIT_MAX_SILENCE_SECONDS` | `45` | Dead air allowed after the customer speaks |
+| `AUDIT_MAX_ATTEMPTS_PER_DAY` | `3` | Calls allowed to one person in a day |
 | `AUDIT_WORKERS` | `2` | Processes used for auditing |
 | `AUDIT_MAX_BATCH` | `500` | Most calls in one API request |
 | `AUDIT_MAX_BODY_BYTES` | `2000000` | Largest API request body |
@@ -160,6 +177,8 @@ Copy `.env.example` to `.env` and edit. `.env` is never committed or copied into
   Names are not: a compliance reviewer needs to recognise the call.
 - Nothing leaves the machine. The package makes no outbound network calls, and no
   call text is ever written to a log.
+- `customer_ref` is used only to group calls. The report shows a one-way digest,
+  so a phone number cannot be read back out of it even if one was passed in.
 - HTML output is escaped and has a restrictive content security policy.
 - The container runs as a non-root user.
 - Interactive docs and the OpenAPI schema are disabled; errors return no internals.
