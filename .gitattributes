@@ -1,0 +1,7 @@
+# The container is Linux, so keep LF everywhere: in the repository and in every
+# working copy. Without this, a Windows checkout gives the Makefile and shell
+# commands CRLF endings, which break inside the image.
+* text=auto eol=lf
+
+*.png binary
+*.jsonl text eol=lf

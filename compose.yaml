@@ -1,0 +1,4 @@
+services:
+  audit:
+    build: .
+    image: voice-audit

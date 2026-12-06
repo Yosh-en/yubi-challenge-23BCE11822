@@ -1,0 +1,115 @@
+"""Command line entry point: `demo`, `audit` and `evaluate`."""
+import argparse
+import json
+import sys
+import time
+from collections import deque
+from collections.abc import Iterator
+from pathlib import Path
+
+from .config import Settings
+from .engine import Auditor
+from .generator import generate
+from .metrics import Scoreboard
+from .report import render
+
+SAMPLE_LIMIT = 50
+
+
+def run_demo(auditor: Auditor, calls: int, seed: int, out: Path, holdout: dict | None = None) -> dict:
+    """Generate, audit and score. Streams, so memory does not grow with call count."""
+    expected: deque[frozenset[str]] = deque()
+
+    def stream() -> Iterator[str]:
+        for call, faults in generate(calls, seed):
+            expected.append(faults)
+            yield json.dumps(call)
+
+    board, failures = Scoreboard(), []
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+    with (out / "violations.jsonl").open("w", encoding="utf-8") as sink:
+        for result in auditor.audit_many(stream(), workers=auditor.settings.workers):
+            board.add(expected.popleft(), result)
+            if result.status != "pass":
+                sink.write(result.model_dump_json() + "\n")
+                if len(failures) < SAMPLE_LIMIT:
+                    failures.append(result)
+    elapsed = time.perf_counter() - started
+
+    summary = board.summary() | {
+        "seconds": round(elapsed, 2),
+        "calls_per_second": round(calls / elapsed),
+        "workers": auditor.settings.workers,
+        "seed": seed,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out / "report.html").write_text(render(summary, failures, elapsed, holdout), encoding="utf-8")
+    return summary
+
+
+def run_evaluate(auditor: Auditor, path: Path) -> dict:
+    """Score against a hand-labelled file: one {"expected": [...], "call": {...}} per line."""
+    board, mistakes = Scoreboard(), []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            case = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{path}: line {number} is not valid JSON ({exc.msg})") from None
+        result = auditor.audit(case["call"])
+        board.add(case["expected"], result)
+        got = sorted({v.rule for v in result.violations})
+        if got != sorted(case["expected"]):
+            mistakes.append({"call_id": result.call_id, "expected": case["expected"], "got": got})
+    return board.summary() | {"mistakes": mistakes}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="auditor", description="Audit voice-agent calls")
+    commands = parser.add_subparsers(dest="command", required=True)
+    demo = commands.add_parser("demo", help="generate, audit and score synthetic calls")
+    demo.add_argument("--calls", type=int, default=100_000)
+    demo.add_argument("--seed", type=int, default=7)
+    demo.add_argument("--out", type=Path, default=Path("out"))
+    audit = commands.add_parser("audit", help="audit a JSONL file of calls")
+    audit.add_argument("file", type=Path)
+    evaluate = commands.add_parser("evaluate", help="score a labelled JSONL file")
+    evaluate.add_argument("file", type=Path)
+    args = parser.parse_args(argv)
+
+    try:
+        auditor = Auditor(Settings.from_env())
+        return _dispatch(args, auditor, parser)
+    except (OSError, ValueError) as exc:
+        print(f"auditor: {exc}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(args: argparse.Namespace, auditor: Auditor, parser: argparse.ArgumentParser) -> int:
+    """Run the chosen command. Returns the process exit code."""
+    if args.command == "demo":
+        if args.calls < 1:
+            parser.error("--calls must be at least 1")
+        path = Path("data/holdout.jsonl")
+        holdout = run_evaluate(auditor, path) if path.exists() else None
+        print(json.dumps(run_demo(auditor, args.calls, args.seed, args.out, holdout), indent=2))
+        if holdout:
+            print("\nHand-written holdout (unseen phrasing):")
+            print(json.dumps(holdout, indent=2))
+    elif args.command == "evaluate":
+        print(json.dumps(run_evaluate(auditor, args.file), indent=2))
+    else:
+        failed = False
+        with args.file.open(encoding="utf-8", errors="replace") as source:
+            lines = (line for line in source if line.strip())
+            for result in auditor.audit_many(lines, workers=auditor.settings.workers):
+                print(result.model_dump_json())
+                failed |= result.status != "pass"
+        return 1 if failed else 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
