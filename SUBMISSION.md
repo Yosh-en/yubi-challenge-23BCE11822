@@ -3,7 +3,7 @@
 Candidate Name: Yoshita Upadhyay
 Institution & Roll Identifier: VIT Bhopal | 23BCE11822
 GitHub Repository Link: https://github.com/Yosh-en/yubi-challenge-23BCE11822
-Target Commit Hash: ebd97dd438dee18bd79348c8795c8b44a9d3f7b5 (the next commit fills this line)
+Target Commit Hash: bc6412e5b95c431c682803331430f7977f8ed88a (the next commit fills this line)
 
 ## 1. Problem Definition
 100,000 calls a day cannot be reviewed by people, and a 0.1% error rate leaves 100 bad calls daily: false payment confirmations, money moved without consent, harassment. Every call must be checked with evidence, and unreadable data never marked safe.
