@@ -3,18 +3,18 @@
 Candidate Name: Yoshita Upadhyay
 Institution & Roll Identifier: VIT Bhopal | 23BCE11822
 GitHub Repository Link: https://github.com/Yosh-en/yubi-challenge-23BCE11822
-Target Commit Hash: <SHA>
+Target Commit Hash: ebd97dd438dee18bd79348c8795c8b44a9d3f7b5 (the next commit fills this line)
 
 ## 1. Problem Definition
 A voice agent making 100,000 calls a day cannot be reviewed by people, and a 0.1% error rate is still 100 bad calls daily: false payment confirmations, money moved without consent, harassment. The system must check every call, show evidence, and never mark unreadable data safe.
 
 ## 2. Solution Approach with Use Case
 1. A reviewer supplies calls as JSONL or over the API.
-2. Each call is validated; malformed calls become "unauditable", never "pass".
+2. Calls are validated; malformed ones become "unauditable", never "pass".
 3. Eight invariants run on every call.
 4. The reviewer reads each failure with its rule, severity, reason and evidence.
 
-Decision: deterministic rules, not an LLM judge. They are repeatable, explainable, free per call, and no call data leaves the system. The cost is weaker understanding of language.
+Decision: deterministic rules, not an LLM judge. They are repeatable, explainable, free per call, and no call data leaves the system. The cost is weaker language understanding.
 
 ## 3. User Interface
 A static, script-free HTML report: headline figures, a severity mix bar, per-invariant counts, the holdout result, and expandable failed calls showing rule, reason and redacted evidence. Colour encodes severity and nothing else. Also JSON, a CLI and an authenticated API.
@@ -23,7 +23,7 @@ A static, script-free HTML report: headline figures, a severity mix bar, per-inv
 A call is a time-ordered list of events: speech, tool results, hang-up. Each invariant is a small state machine over it, O(n) per call.
 - Money claims are checked against tool logs, never the agent's own words.
 - Consent is one-time: money question, clear yes, one action.
-- Pydantic gives strict schemas; each rule is a class in a registry, so adding one touches no existing rule.
+- Pydantic gives strict schemas; each rule is a class in a registry, so adding one touches nothing else.
 - Rules hold no state between calls, so a process pool scales them; input is read in bounded windows, so memory does not grow with file size.
 
 ## 5. Invariants, Concurrency & Edge Conditions
@@ -40,7 +40,7 @@ Environment: 2 vCPU Xeon 2.30 GHz, 7 GB RAM, Python 3.13, outside Docker, seed 7
 
 Synthetic precision and recall are 1.0, which only proves self-consistency: generator and rules share an author and vocabulary.
 
-On 16 hand-written calls with unfamiliar phrasing (11 planted violations): precision 1.0, recall 0.545. Missed: a paraphrased success claim, a veiled threat, an OTP request that never says "OTP", a Hinglish stop request, a debt stated in words. Small and not independent, but the honest number.
+On 16 hand-written calls with unfamiliar phrasing (11 planted violations): precision 1.0, recall 0.545. Missed: a paraphrased success claim, a veiled threat, an OTP request that never says "OTP", a Hinglish stop request, a debt stated in words. Small, but the honest number.
 
 ## 7. Trade-Offs & Scalability Limits
 - Consent must be specific ("Can I proceed?" is not), preferring false alarms to unauthorised payments. It is not matched to amount or payee.
